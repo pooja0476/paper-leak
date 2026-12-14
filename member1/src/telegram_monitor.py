@@ -1,8 +1,6 @@
-
-import os
+﻿import os
 import sys
 import hashlib
-import asyncio
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -10,16 +8,17 @@ from dotenv import load_dotenv
 from telethon import TelegramClient, events
 
 # ==========================================
-# MEMBER 1 PATHS
+# PROJECT PATHS
 # ==========================================
 
-MEMBER1_DIR = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MEMBER1_DIR = PROJECT_ROOT / "member1"
 EVIDENCE_DIR = MEMBER1_DIR / "data" / "evidence"
 SESSION_PATH = MEMBER1_DIR / "data" / "telegram_session"
 
-sys.path.insert(0, str(MEMBER1_DIR))
+sys.path.insert(0, str(PROJECT_ROOT))
 
-from database.evidence_db import create_database, save_evidence
+from backend.services.evidence_service import save_telegram_evidence, telegram_evidence_exists
 
 # ==========================================
 # LOAD TELEGRAM CREDENTIALS
@@ -27,8 +26,15 @@ from database.evidence_db import create_database, save_evidence
 
 load_dotenv(MEMBER1_DIR / ".env")
 
-API_ID = int(os.getenv("API_ID"))
+api_id_value = os.getenv("API_ID")
 API_HASH = os.getenv("API_HASH")
+
+if not api_id_value or not API_HASH:
+    raise RuntimeError(
+        "Telegram API_ID or API_HASH is missing from member1/.env"
+    )
+
+API_ID = int(api_id_value)
 
 client = TelegramClient(
     str(SESSION_PATH),
@@ -70,7 +76,6 @@ async def download_media_evidence(message, evidence_id):
         or (mime_type and mime_type.startswith("image/"))
     ):
         media_type = mime_type
-
         extension = message.file.ext or (
             ".pdf" if mime_type == "application/pdf" else ".jpg"
         )
@@ -89,11 +94,12 @@ async def download_media_evidence(message, evidence_id):
     if not downloaded_path:
         return None, None, None
 
+    downloaded_path = Path(downloaded_path)
     file_hash = calculate_sha256(downloaded_path)
 
-    relative_path = str(
-        Path(downloaded_path).relative_to(MEMBER1_DIR)
-    )
+    relative_path = downloaded_path.resolve().relative_to(
+        PROJECT_ROOT
+    ).as_posix()
 
     print("Media downloaded:", relative_path)
     print("SHA-256:", file_hash)
@@ -102,7 +108,7 @@ async def download_media_evidence(message, evidence_id):
 
 
 # ==========================================
-# SAVE TELEGRAM MESSAGE
+# SAVE TELEGRAM MESSAGE TO CENTRAL DATABASE
 # ==========================================
 
 async def process_message(message, entity, channel):
@@ -127,11 +133,16 @@ async def process_message(message, entity, channel):
 
     evidence_id = f"TG_{entity.id}_{message.id}"
 
+    # Skip existing evidence before downloading media.
+    if telegram_evidence_exists(evidence_id):
+        print("Evidence already exists; skipped:", evidence_id)
+        return
+
     media_path, media_type, sha256_hash = (
         await download_media_evidence(message, evidence_id)
     )
 
-    save_evidence(
+    saved = save_telegram_evidence(
         evidence_id=evidence_id,
         channel_name=channel,
         channel_id=entity.id,
@@ -145,8 +156,37 @@ async def process_message(message, entity, channel):
         sha256_hash=sha256_hash
     )
 
-    print("Saved evidence:", evidence_id)
+    if saved:
+        print("Saved to CENTRAL DATABASE:", evidence_id)
+    else:
+        print("Evidence already exists; skipped duplicate:", evidence_id)
+
     print("Message link:", message_link)
+
+
+# ==========================================
+# RESOLVE AN AUTHORISED TELEGRAM CHANNEL
+# ==========================================
+
+async def resolve_channel(channel):
+
+    try:
+        return await client.get_entity(channel)
+
+    except Exception:
+        # Search only dialogs already accessible to this account.
+        async for dialog in client.iter_dialogs():
+
+            if (
+                dialog.is_channel
+                and dialog.name.strip().lower()
+                == channel.strip().lower()
+            ):
+                return dialog.entity
+
+        raise ValueError(
+            f"Channel '{channel}' is not accessible to this Telegram account."
+        )
 
 
 # ==========================================
@@ -161,9 +201,12 @@ async def main():
 
     print("Telegram connected successfully!")
 
-    create_database()
-
     channels_file = MEMBER1_DIR / "channels.txt"
+
+    if not channels_file.exists():
+        raise FileNotFoundError(
+            f"Channel configuration not found: {channels_file}"
+        )
 
     with open(channels_file, "r", encoding="utf-8") as file:
         channels = [
@@ -172,48 +215,37 @@ async def main():
             if line.strip() and not line.strip().startswith("#")
         ]
 
+    if not channels:
+        print("No channels configured in channels.txt.")
+        return
+
     monitored_entities = []
+    monitored_ids = set()
 
     # ======================================
-    # INITIAL COLLECTION
+    # INITIAL COLLECTION FROM EVERY CHANNEL
     # ======================================
 
     for channel in channels:
 
         print(f"\nCollecting initial messages from {channel}")
 
-    try:
-        # First, try to resolve a public channel
         try:
-            entity = await client.get_entity(channel)
+            entity = await resolve_channel(channel)
 
-        except Exception:
-            # If it is private, search channels available in this account
-            entity = None
+            if entity.id not in monitored_ids:
+                monitored_entities.append(entity)
+                monitored_ids.add(entity.id)
 
-            async for dialog in client.iter_dialogs():
-                if (
-                    dialog.is_channel
-                    and dialog.name.strip().lower() == channel.strip().lower()
-                ):
-                    entity = dialog.entity
-                    break
+            async for message in client.iter_messages(
+                entity,
+                limit=5
+            ):
+                await process_message(message, entity, channel)
 
-            if entity is None:
-                raise ValueError(
-                    f"Channel '{channel}' not found in your Telegram dialogs."
-                )
-
-        monitored_entities.append(entity)
-
-        async for message in client.iter_messages(
-            entity,
-            limit=5
-        ):
-            await process_message(message, entity, channel)
-
-    except Exception as error:
-            print(f"Could not read @{channel}: {error}")
+        except Exception as error:
+            print(f"Could not read {channel}: {error}")
+            continue
 
     # ======================================
     # CONTINUOUS MONITORING
@@ -223,16 +255,18 @@ async def main():
         print("No channels could be accessed. Monitoring stopped.")
         return
 
-    @client.on(events.NewMessage(chats=monitored_entities))
     async def new_message_handler(event):
 
         try:
             entity = await event.get_chat()
 
-            channel = getattr(entity, "username", None)
-            channel = channel or str(entity.id)
+            channel = (
+                getattr(entity, "username", None)
+                or getattr(entity, "title", None)
+                or str(entity.id)
+            )
 
-            print(f"\nNew message detected in @{channel}")
+            print(f"\nNew message detected in {channel}")
 
             await process_message(
                 event.message,
@@ -243,9 +277,15 @@ async def main():
         except Exception as error:
             print("Error processing new message:", error)
 
+    client.add_event_handler(
+        new_message_handler,
+        events.NewMessage(chats=monitored_entities)
+    )
+
     print("\n===================================")
     print("CONTINUOUS TELEGRAM MONITORING ON")
     print("Listening for new messages...")
+    print("New evidence will be saved to the central database.")
     print("Press Ctrl + C to stop monitoring.")
     print("===================================")
 
@@ -257,6 +297,7 @@ async def main():
 # ==========================================
 
 if __name__ == "__main__":
+
     try:
         with client:
             client.loop.run_until_complete(main())
@@ -266,4 +307,4 @@ if __name__ == "__main__":
 
     except Exception as error:
         print(f"\nTelegram monitor stopped due to an error: {error}")
-        print("Check your internet connection and restart the script.")
+        print("Check your Telegram configuration and internet connection.")

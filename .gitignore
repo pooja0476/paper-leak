@@ -44,3 +44,30 @@ telegram_ocr_results.json
 # Backups inside Member 4 source folders
 Member4/**/*.backup.jsx
 Member4/**/*.pre_api_backup.jsx
+
+# Local uploaded papers and test files
+storage/
+
+# Local backup folders
+backups/
+
+# Temporary source backups
+Member4/**/*.backup_*
+Member4/**/*.before*
+Member4/**/*.final*
+backend/**/*.backup*
+backend/**/*.before*
+backend/*_backup_*.py
+
+# Python cache inside migrations
+migrations/**/__pycache__/
+
+# Backend temporary backups
+backend/*.backup
+backend/*.backup_*
+backend/*.before*
+backend/*-backup
+
+# All backend backup files
+backend/**/*backup*
+backend/*backup*
