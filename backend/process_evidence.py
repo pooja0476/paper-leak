@@ -143,6 +143,9 @@ def run():
                 )
                 summary["failed"] += 1
 
+        from backend.services.pipeline_service import run_pipeline_classification_and_detection
+        run_pipeline_classification_and_detection()
+
         print("\n===================================")
         print("DOCUMENT PROCESSING SUMMARY")
         print("===================================")

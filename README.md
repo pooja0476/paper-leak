@@ -1,4 +1,4 @@
-# Paper-Leak Sentinel
+﻿# Paper-Leak Sentinel
 
 **An Intelligent Examination Paper Leak Detection and Monitoring System**
 
@@ -153,7 +153,7 @@ Some generated files and local folders may differ depending on the runtime envir
 
 ## 6. Team Responsibilities
 
-### Member 1 – Telegram Monitoring and Evidence Collection
+### Member 1 â€“ Telegram Monitoring and Evidence Collection
 
 - Telegram authentication and channel monitoring using Telethon.
 - Collection of messages and newly received content.
@@ -161,7 +161,7 @@ Some generated files and local folders may differ depending on the runtime envir
 - Storing evidence metadata.
 - Generating SHA-256 hashes and verifying file integrity.
 
-### Member 2 – OCR and Question Similarity Detection
+### Member 2 â€“ OCR and Question Similarity Detection
 
 - Extracting text from images and PDFs.
 - Processing scanned documents using OCR.
@@ -169,7 +169,7 @@ Some generated files and local folders may differ depending on the runtime envir
 - Comparing extracted content against registered reference questions.
 - Generating similarity results and potential alerts for manual review.
 
-### Member 3 – Machine Learning and Historical Analysis
+### Member 3 â€“ Machine Learning and Historical Analysis
 
 - Cleaning and validating examination datasets.
 - Calculating centre-wise performance metrics.
@@ -177,7 +177,7 @@ Some generated files and local folders may differ depending on the runtime envir
 - Comparing current and historical examination results.
 - Identifying repeated unusual patterns.
 
-### Member 4 – Admin Dashboard
+### Member 4 â€“ Admin Dashboard
 
 - Developing the React-based administrative dashboard.
 - Displaying examinations and uploaded papers.
@@ -246,7 +246,7 @@ Update the configuration if Tesseract is installed in a different location.
 From the project root, open the first terminal:
 
 ```powershell
-python backend\app.py
+python -m backend.app
 ```
 
 The backend runs at:
